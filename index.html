@@ -1,0 +1,777 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Ретро 3D Шутер - Мультиплеер (Raycasting)</title>
+    <script src="https://cdn.socket.io/4.5.4/socket.io.min.js"></script>
+    <style>
+        /* ====================================================================
+           CSS СТИЛИ
+           ==================================================================== */
+        
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            width: 100%;
+            height: 100vh;
+            background: #000;
+            font-family: 'Courier New', monospace;
+            color: #0f0;
+            overflow: hidden;
+        }
+
+        /* Основной контейнер игры */
+        #gameContainer {
+            width: 100%;
+            height: 100%;
+            display: flex;
+            flex-direction: column;
+            position: relative;
+        }
+
+        /* Canvas для рендеринга */
+        #gameCanvas {
+            flex: 1;
+            display: block;
+            background: linear-gradient(to bottom, #1a1a2e 0%, #000 50%, #2a2a1a 100%);
+            cursor: crosshair;
+        }
+
+        /* HUD интерфейс */
+        #hud {
+            position: absolute;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+            font-size: 14px;
+        }
+
+        /* Прицел в центре экрана */
+        #crosshair {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            width: 40px;
+            height: 40px;
+            border: 2px solid #0f0;
+            border-radius: 50%;
+            pointer-events: none;
+        }
+
+        #crosshair::before,
+        #crosshair::after {
+            content: '';
+            position: absolute;
+            background: #0f0;
+        }
+
+        #crosshair::before {
+            width: 10px;
+            height: 2px;
+            top: 50%;
+            left: 50%;
+            transform: translateX(-50%) translateY(-50%);
+        }
+
+        #crosshair::after {
+            width: 2px;
+            height: 10px;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+        }
+
+        /* Статистика в углу */
+        #stats {
+            position: absolute;
+            top: 10px;
+            left: 10px;
+            background: rgba(0, 0, 0, 0.7);
+            padding: 10px;
+            border: 1px solid #0f0;
+            min-width: 250px;
+        }
+
+        .stat-line {
+            margin: 5px 0;
+        }
+
+        .stat-label {
+            color: #0f0;
+        }
+
+        .stat-value {
+            color: #fff;
+            font-weight: bold;
+        }
+
+        /* Список игроков */
+        #playerList {
+            position: absolute;
+            bottom: 10px;
+            right: 10px;
+            background: rgba(0, 0, 0, 0.7);
+            padding: 10px;
+            border: 1px solid #0f0;
+            max-height: 200px;
+            overflow-y: auto;
+            min-width: 200px;
+        }
+
+        .player-item {
+            padding: 5px;
+            margin: 3px 0;
+            border-left: 3px solid #0f0;
+            padding-left: 8px;
+        }
+
+        .player-health {
+            color: #f00;
+            font-weight: bold;
+        }
+
+        /* Сообщения о попаданиях */
+        #hitMessage {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            color: #f00;
+            font-size: 24px;
+            font-weight: bold;
+            text-shadow: 0 0 10px #f00;
+            opacity: 0;
+            pointer-events: none;
+            animation: hitPulse 0.5s ease-out;
+        }
+
+        @keyframes hitPulse {
+            0% { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+            100% { opacity: 0; transform: translate(-50%, -50%) scale(1.5); }
+        }
+
+        /* Инструкции */
+        #instructions {
+            position: absolute;
+            bottom: 10px;
+            left: 10px;
+            background: rgba(0, 0, 0, 0.7);
+            padding: 10px;
+            border: 1px solid #0f0;
+            font-size: 12px;
+            max-width: 300px;
+        }
+
+        .instruction-key {
+            color: #ff0;
+            font-weight: bold;
+        }
+    </style>
+</head>
+<body>
+    <div id="gameContainer">
+        <canvas id="gameCanvas"></canvas>
+        
+        <div id="hud">
+            <!-- Прицел -->
+            <div id="crosshair"></div>
+
+            <!-- Статистика -->
+            <div id="stats">
+                <div class="stat-line">
+                    <span class="stat-label">ПОЗИЦИЯ:</span>
+                    <span class="stat-value" id="posDisplay">X: 0 Y: 0</span>
+                </div>
+                <div class="stat-line">
+                    <span class="stat-label">УГОЛ:</span>
+                    <span class="stat-value" id="angleDisplay">0°</span>
+                </div>
+                <div class="stat-line">
+                    <span class="stat-label">ЗДОРОВЬЕ:</span>
+                    <span class="stat-value" id="healthDisplay">100/100</span>
+                </div>
+                <div class="stat-line">
+                    <span class="stat-label">ИГРОКОВ:</span>
+                    <span class="stat-value" id="playerCountDisplay">0</span>
+                </div>
+                <div class="stat-line">
+                    <span class="stat-label" style="color:#f0f;">СТАТУС:</span>
+                    <span class="stat-value" id="statusDisplay" style="color:#f0f;">Подключение...</span>
+                </div>
+            </div>
+
+            <!-- Список игроков -->
+            <div id="playerList">
+                <div style="color: #0f0; font-weight: bold; margin-bottom: 5px;">[ ИГРОКИ ]</div>
+                <div id="playerListContent"></div>
+            </div>
+
+            <!-- Инструкции -->
+            <div id="instructions">
+                <div><span class="instruction-key">W/A/S/D</span> - Движение</div>
+                <div><span class="instruction-key">↑/↓</span> - Поворот</div>
+                <div><span class="instruction-key">SPACE</span> / <span class="instruction-key">ЛКМ</span> - Выстрел</div>
+                <div style="margin-top: 5px; color: #0f0;">Стреляй в центр экрана!</div>
+            </div>
+
+            <!-- Сообщение о попадании -->
+            <div id="hitMessage"></div>
+        </div>
+    </div>
+
+    <script>
+        // ====================================================================
+        // КОНСТАНТЫ И КОНФИГУРАЦИЯ ИГРЫ
+        // ====================================================================
+
+        const GAME_CONFIG = {
+            // РАЗМЕРЫ ЭКРАНА
+            CANVAS_WIDTH: 1280,
+            CANVAS_HEIGHT: 720,
+
+            // ПАРАМЕТРЫ КАМЕРЫ И RAYCASTING
+            FOV: Math.PI / 3,              // 60 градусов поле зрения
+            MAX_DISTANCE: 20,              // Максимальная дальность рендеринга
+            NUM_RAYS: 320,                 // Количество лучей (чем больше = лучше качество)
+
+            // УПРАВЛЕНИЕ
+            MOVE_SPEED: 0.08,              // Скорость движения
+            ROTATION_SPEED: 0.05,          // Скорость поворота
+
+            // СТРЕЛЬБА
+            SHOOT_RANGE: 10,               // Дальность стрельбы
+            SHOOT_DAMAGE: 25,              // Урон за выстрел
+
+            // РАЗМЕРЫ ИГРОКОВ
+            PLAYER_SIZE: 0.3,              // Размер игрока в мировых координатах
+            PLAYER_HEIGHT: 0.5             // Высота игрока (для вертикального рисования)
+        };
+
+        // ====================================================================
+        // КАРТА УРОВНЯ (2D сетка: 1 = стена, 0 = пусто)
+        // ====================================================================
+        
+        const gameMap = [
+            [1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],
+            [1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1],
+            [1,0,1,1,0,0,0,0,1,0,0,0,0,0,1,1,0,0,0,1],
+            [1,0,1,1,0,0,0,0,1,0,0,0,0,0,1,1,0,0,0,1],
+            [1,0,0,0,0,0,0,0,0,0,1,1,0,0,0,0,0,0,0,1],
+            [1,0,0,0,0,0,0,0,0,0,1,1,0,0,0,0,0,0,0,1],
+            [1,0,0,0,0,1,1,0,0,0,0,0,0,0,0,0,1,1,0,1],
+            [1,0,0,0,0,1,1,0,0,0,0,0,0,0,0,0,1,1,0,1],
+            [1,0,0,0,0,0,0,0,0,0,0,0,0,1,1,0,0,0,0,1],
+            [1,0,0,0,0,0,0,0,0,0,0,0,0,1,1,0,0,0,0,1],
+            [1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1],
+            [1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1],
+            [1,0,0,0,1,1,0,0,0,0,0,0,0,0,0,0,0,0,0,1],
+            [1,0,0,0,1,1,0,0,0,0,0,0,0,0,0,0,0,0,0,1],
+            [1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1],
+            [1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1],
+            [1,0,0,0,0,0,0,0,1,1,0,0,0,0,0,0,0,0,0,1],
+            [1,0,0,0,0,0,0,0,1,1,0,0,0,0,0,0,0,0,0,1],
+            [1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1],
+            [1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1]
+        ];
+
+        // ====================================================================
+        // ОБЪЕКТЫ И ПЕРЕМЕННЫЕ ИГРОКА
+        // ====================================================================
+
+        const player = {
+            x: 3,
+            y: 3,
+            angle: 0,
+            health: 100,
+            isAlive: true
+        };
+
+        const keyboard = {};
+        const otherPlayers = {};
+        let socket = null;
+        let gameRunning = false;
+
+        // ====================================================================
+        // DOM ЭЛЕМЕНТЫ И CANVAS
+        // ====================================================================
+
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        
+        // Адаптивный размер canvas
+        function resizeCanvas() {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+        }
+
+        resizeCanvas();
+        window.addEventListener('resize', resizeCanvas);
+
+        // ====================================================================
+        // SOCKET.IO ИНИЦИАЛИЗАЦИЯ И ОБРАБОТЧИКИ
+        // ====================================================================
+
+        function initializeSocket() {
+            socket = io();
+
+            // Подключение к серверу
+            socket.on('connect', () => {
+                console.log('[КЛИЕНТ] Подключено к серверу');
+                document.getElementById('statusDisplay').textContent = 'Подключено';
+                document.getElementById('statusDisplay').style.color = '#0f0';
+
+                // Присоединяемся к игре
+                socket.emit('playerJoin', {
+                    x: player.x,
+                    y: player.y,
+                    angle: player.angle,
+                    name: 'Боец_' + socket.id.substring(0, 5)
+                });
+            });
+
+            // Получаем свой ID и список игроков
+            socket.on('playerAssigned', (data) => {
+                console.log('[КЛИЕНТ] Получен ID:', data.playerId);
+                console.log('[КЛИЕНТ] Игроки в игре:', data.players);
+                Object.assign(otherPlayers, data.players);
+                delete otherPlayers[data.playerId]; // Удаляем самого себя из списка
+            });
+
+            // Обновление позиций других игроков
+            socket.on('playerListUpdate', (players) => {
+                otherPlayers = {};
+                for (let id in players) {
+                    if (id !== socket.id) {
+                        otherPlayers[id] = players[id];
+                    }
+                }
+                updatePlayerListUI();
+            });
+
+            // Получение дамага
+            socket.on('playerHit', (data) => {
+                if (socket.id === data.playerId) {
+                    player.health = data.health;
+                    console.log(`[КЛИЕНТ] Получено попадание! Здоровье: ${player.health}`);
+                }
+            });
+
+            // Поражение
+            socket.on('playerDefeated', (data) => {
+                if (socket.id === data.playerId) {
+                    player.isAlive = false;
+                    console.log('[КЛИЕНТ] Вы повержены!');
+                }
+            });
+
+            // Отключение
+            socket.on('disconnect', () => {
+                console.log('[КЛИЕНТ] Отключено от сервера');
+                document.getElementById('statusDisplay').textContent = 'Отключено';
+                document.getElementById('statusDisplay').style.color = '#f00';
+            });
+        }
+
+        // ====================================================================
+        // СИСТЕМЫ УПРАВЛЕНИЯ
+        // ====================================================================
+
+        // Слушатели клавиш
+        document.addEventListener('keydown', (e) => {
+            keyboard[e.key.toUpperCase()] = true;
+
+            // ПРОБЕЛ = выстрел
+            if (e.key === ' ') {
+                e.preventDefault();
+                shootRay();
+            }
+        });
+
+        document.addEventListener('keyup', (e) => {
+            keyboard[e.key.toUpperCase()] = false;
+        });
+
+        // Клик мыши = выстрел
+        canvas.addEventListener('click', shootRay);
+
+        // Функция обновления позиции игрока по клавишам
+        function updatePlayer() {
+            const oldX = player.x;
+            const oldY = player.y;
+
+            // Движение (WASD)
+            if (keyboard['W']) {
+                player.x += Math.cos(player.angle) * GAME_CONFIG.MOVE_SPEED;
+                player.y += Math.sin(player.angle) * GAME_CONFIG.MOVE_SPEED;
+            }
+            if (keyboard['S']) {
+                player.x -= Math.cos(player.angle) * GAME_CONFIG.MOVE_SPEED;
+                player.y -= Math.sin(player.angle) * GAME_CONFIG.MOVE_SPEED;
+            }
+            if (keyboard['A']) {
+                player.x += Math.cos(player.angle - Math.PI / 2) * GAME_CONFIG.MOVE_SPEED;
+                player.y += Math.sin(player.angle - Math.PI / 2) * GAME_CONFIG.MOVE_SPEED;
+            }
+            if (keyboard['D']) {
+                player.x += Math.cos(player.angle + Math.PI / 2) * GAME_CONFIG.MOVE_SPEED;
+                player.y += Math.sin(player.angle + Math.PI / 2) * GAME_CONFIG.MOVE_SPEED;
+            }
+
+            // Поворот (СТРЕЛКИ или мышь)
+            if (keyboard['ARROWLEFT'] || keyboard['Q']) {
+                player.angle -= GAME_CONFIG.ROTATION_SPEED;
+            }
+            if (keyboard['ARROWRIGHT'] || keyboard['E']) {
+                player.angle += GAME_CONFIG.ROTATION_SPEED;
+            }
+
+            // Проверка столкновения со стенами
+            if (isWall(player.x, player.y)) {
+                player.x = oldX;
+                player.y = oldY;
+            }
+
+            // Нормализация угла
+            player.angle = player.angle % (Math.PI * 2);
+
+            // Отправка позиции на сервер
+            if (socket && socket.connected) {
+                socket.emit('playerMove', {
+                    x: player.x,
+                    y: player.y,
+                    angle: player.angle
+                });
+            }
+        }
+
+        // ====================================================================
+        // RAYCASTING АЛГОРИТМ (ОСНОВНОЕ ЯДРО ДВИЖКА)
+        // ====================================================================
+
+        /**
+         * Проверяет наличие стены в указанной позиции
+         */
+        function isWall(x, y) {
+            const mapX = Math.floor(x);
+            const mapY = Math.floor(y);
+
+            // Проверка границ карты
+            if (mapX < 0 || mapX >= gameMap[0].length || 
+                mapY < 0 || mapY >= gameMap.length) {
+                return true;
+            }
+
+            return gameMap[mapY][mapX] === 1;
+        }
+
+        /**
+         * Вычисляет расстояние до стены по одному лучу
+         * Использует DDA алгоритм (Digital Differential Analyzer)
+         */
+        function castRay(rayAngle) {
+            const maxDistance = GAME_CONFIG.MAX_DISTANCE;
+            let distance = 0;
+            let stepSize = 0.01;
+
+            // Вычисляем конец луча
+            let rayX = player.x;
+            let rayY = player.y;
+            const dirX = Math.cos(rayAngle);
+            const dirY = Math.sin(rayAngle);
+
+            // Идём по лучу пока не найдём стену
+            while (distance < maxDistance) {
+                rayX += dirX * stepSize;
+                rayY += dirY * stepSize;
+                distance += stepSize;
+
+                if (isWall(rayX, rayY)) {
+                    return distance;
+                }
+            }
+
+            return maxDistance;
+        }
+
+        /**
+         * Отрисовывает одну вертикальную полоску от одного луча
+         */
+        function drawWallSlice(sliceIndex, distance) {
+            const canvasWidth = canvas.width;
+            const canvasHeight = canvas.height;
+
+            // Исправление рыбьего глаза (fish-eye correction)
+            const fov = GAME_CONFIG.FOV;
+            const rayAngle = player.angle - fov / 2 + (sliceIndex / GAME_CONFIG.NUM_RAYS) * fov;
+            const correctedDistance = distance * Math.cos(rayAngle - player.angle);
+
+            // Вычисляем высоту стены
+            const wallHeight = Math.min(canvasHeight, (canvasHeight / correctedDistance) * 0.5);
+            const topY = (canvasHeight - wallHeight) / 2;
+
+            // Цвет зависит от расстояния (туман расстояния)
+            const fogFactor = Math.min(1, correctedDistance / GAME_CONFIG.MAX_DISTANCE);
+            const brightness = Math.round(255 * (1 - fogFactor * 0.7));
+            const color = `rgb(${brightness}, ${brightness * 0.7}, 0)`;
+
+            // Рисуем полоску
+            const sliceWidth = canvasWidth / GAME_CONFIG.NUM_RAYS;
+            const x = sliceIndex * sliceWidth;
+
+            ctx.fillStyle = color;
+            ctx.fillRect(x, topY, sliceWidth + 1, wallHeight);
+        }
+
+        // ====================================================================
+        // ОТРИСОВКА ДРУГИХ ИГРОКОВ
+        // ====================================================================
+
+        /**
+         * Проверяет видим ли мы другого игрока и отрисовывает его
+         */
+        function drawOtherPlayers() {
+            for (let id in otherPlayers) {
+                const otherPlayer = otherPlayers[id];
+                
+                // Вычисляем относительную позицию
+                const relX = otherPlayer.x - player.x;
+                const relY = otherPlayer.y - player.y;
+                const distToPlayer = Math.sqrt(relX * relX + relY * relY);
+
+                // Не рисуем если слишком далеко
+                if (distToPlayer > GAME_CONFIG.MAX_DISTANCE) continue;
+
+                // Вычисляем угол до игрока
+                let angleToPlayer = Math.atan2(relY, relX);
+                let angleDiff = angleToPlayer - player.angle;
+
+                // Нормализуем угол
+                while (angleDiff > Math.PI) angleDiff -= Math.PI * 2;
+                while (angleDiff < -Math.PI) angleDiff += Math.PI * 2;
+
+                // Проверяем находится ли игрок в поле зрения
+                const fov = GAME_CONFIG.FOV;
+                if (Math.abs(angleDiff) > fov / 2) continue;
+
+                // Проверяем нет ли стен между нами и игроком
+                let canSee = true;
+                let checkDistance = 0.1;
+                while (checkDistance < distToPlayer) {
+                    const checkX = player.x + Math.cos(angleToPlayer) * checkDistance;
+                    const checkY = player.y + Math.sin(angleToPlayer) * checkDistance;
+                    if (isWall(checkX, checkY)) {
+                        canSee = false;
+                        break;
+                    }
+                    checkDistance += 0.1;
+                }
+
+                if (!canSee) continue;
+
+                // Рисуем игрока как вертикальный прямоугольник
+                const canvasWidth = canvas.width;
+                const canvasHeight = canvas.height;
+
+                // Позиция на экране (от -1 до 1, где 0 - центр)
+                const screenX = (angleDiff / (fov / 2)) * 0.5;
+                const pixelX = (0.5 + screenX) * canvasWidth;
+
+                // Размер игрока на экране зависит от расстояния
+                const playerScreenHeight = (canvasHeight / distToPlayer) * 0.3;
+                const playerScreenWidth = (canvasWidth / distToPlayer) * 0.2;
+                const topY = (canvasHeight - playerScreenHeight) / 2;
+
+                // Цвет игрока
+                ctx.fillStyle = `rgba(255, 100, 100, 0.8)`;
+                ctx.fillRect(
+                    pixelX - playerScreenWidth / 2,
+                    topY,
+                    playerScreenWidth,
+                    playerScreenHeight
+                );
+
+                // Контур игрока
+                ctx.strokeStyle = '#ff0000';
+                ctx.lineWidth = 2;
+                ctx.strokeRect(
+                    pixelX - playerScreenWidth / 2,
+                    topY,
+                    playerScreenWidth,
+                    playerScreenHeight
+                );
+            }
+        }
+
+        // ====================================================================
+        // СИСТЕМА СТРЕЛЬБЫ И ПРОВЕРКИ ПОПАДАНИЙ
+        // ====================================================================
+
+        /**
+         * Проверяет попал ли центральный луч в другого игрока
+         */
+        function shootRay() {
+            if (!player.isAlive) return;
+
+            const rayAngle = player.angle;
+            const dirX = Math.cos(rayAngle);
+            const dirY = Math.sin(rayAngle);
+
+            let checkDistance = 0.1;
+            let hitPlayer = null;
+
+            // Идём по лучу от центра экрана
+            while (checkDistance < GAME_CONFIG.SHOOT_RANGE) {
+                const checkX = player.x + dirX * checkDistance;
+                const checkY = player.y + dirY * checkDistance;
+
+                // Проверяем столкновение со стеной
+                if (isWall(checkX, checkY)) {
+                    console.log('🔫 Выстрел в стену на расстоянии', checkDistance.toFixed(2));
+                    break;
+                }
+
+                // Проверяем столкновение с игроком
+                for (let id in otherPlayers) {
+                    const otherPlayer = otherPlayers[id];
+                    const distToOtherPlayer = Math.sqrt(
+                        Math.pow(checkX - otherPlayer.x, 2) +
+                        Math.pow(checkY - otherPlayer.y, 2)
+                    );
+
+                    if (distToOtherPlayer < GAME_CONFIG.PLAYER_SIZE) {
+                        hitPlayer = {
+                            id: id,
+                            distance: checkDistance
+                        };
+                        break;
+                    }
+                }
+
+                if (hitPlayer) break;
+                checkDistance += 0.05;
+            }
+
+            // Отправляем информацию о выстреле на сервер
+            if (socket && socket.connected) {
+                socket.emit('playerShoot', {
+                    targetId: hitPlayer ? hitPlayer.id : null,
+                    isHit: hitPlayer !== null,
+                    distance: hitPlayer ? hitPlayer.distance : 0,
+                    damage: GAME_CONFIG.SHOOT_DAMAGE
+                });
+            }
+
+            // Отрисовываем визуальный эффект
+            if (hitPlayer) {
+                console.log(`💥 ПОПАДАНИЕ по игроку! Расстояние: ${hitPlayer.distance.toFixed(2)}`);
+                showHitMessage();
+            } else {
+                console.log('💨 Промах');
+            }
+        }
+
+        /**
+         * Показывает сообщение о попадании в центре экрана
+         */
+        function showHitMessage() {
+            const message = document.getElementById('hitMessage');
+            message.textContent = '[ HIT! ]';
+            message.style.opacity = '1';
+            setTimeout(() => {
+                message.style.opacity = '0';
+            }, 500);
+        }
+
+        // ====================================================================
+        // ОБНОВЛЕНИЕ UI
+        // ====================================================================
+
+        function updatePlayerListUI() {
+            const listContent = document.getElementById('playerListContent');
+            listContent.innerHTML = '';
+
+            let count = 0;
+            for (let id in otherPlayers) {
+                const p = otherPlayers[id];
+                const healthPercent = Math.round((p.health / 100) * 100);
+                
+                const healthColor = healthPercent > 50 ? '#0f0' : 
+                                   healthPercent > 25 ? '#ff0' : '#f00';
+
+                const playerDiv = document.createElement('div');
+                playerDiv.className = 'player-item';
+                playerDiv.innerHTML = `
+                    <div>${p.name.substring(0, 10)}</div>
+                    <div class="player-health" style="color: ${healthColor};">
+                        ❤ ${p.health}/100
+                    </div>
+                `;
+                listContent.appendChild(playerDiv);
+                count++;
+            }
+
+            document.getElementById('playerCountDisplay').textContent = count + 1; // +1 на себя
+        }
+
+        function updateStatsUI() {
+            document.getElementById('posDisplay').textContent = 
+                `X: ${player.x.toFixed(2)} Y: ${player.y.toFixed(2)}`;
+            
+            document.getElementById('angleDisplay').textContent = 
+                `${(player.angle * 180 / Math.PI).toFixed(0)}°`;
+            
+            document.getElementById('healthDisplay').textContent = 
+                `${player.health}/100`;
+        }
+
+        // ====================================================================
+        // ГЛАВНЫЙ ЦИКЛ РЕНДЕРИНГА
+        // ====================================================================
+
+        function gameLoop() {
+            // Обновляем игрока
+            updatePlayer();
+            updateStatsUI();
+
+            // Очищаем canvas
+            ctx.fillStyle = '#1a1a2e';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            // Рисуем пол
+            ctx.fillStyle = '#2a2a1a';
+            ctx.fillRect(0, canvas.height / 2, canvas.width, canvas.height / 2);
+
+            // === RAYCASTING === 
+            // Для каждого пикселя в ширину экрана рисуем полоску стены
+            for (let i = 0; i < GAME_CONFIG.NUM_RAYS; i++) {
+                const rayAngle = player.angle - GAME_CONFIG.FOV / 2 + (i / GAME_CONFIG.NUM_RAYS) * GAME_CONFIG.FOV;
+                const distance = castRay(rayAngle);
+                drawWallSlice(i, distance);
+            }
+
+            // Рисуем других игроков
+            drawOtherPlayers();
+
+            // Следующий кадр
+            requestAnimationFrame(gameLoop);
+        }
+
+        // ====================================================================
+        // ИНИЦИАЛИЗАЦИЯ
+        // ====================================================================
+
+        window.addEventListener('load', () => {
+            console.log('[ИГРА] Инициализация...');
+            initializeSocket();
+            gameRunning = true;
+            gameLoop();
+        });
+    </script>
+</body>
+</html>
